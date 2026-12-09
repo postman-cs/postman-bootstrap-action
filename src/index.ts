@@ -72,9 +72,11 @@ import { createSecretMasker, createMutableSecretMasker, type SecretMasker } from
 import {
   AccessTokenGatewayClient,
   HttpError,
+  POSTMAN_ENDPOINTS,
   actionSink,
   createLogger,
   createTelemetryContext,
+  resolvePostmanEndpoints,
   retry,
   type GatewayRetryEvent,
   type Logger,
@@ -189,6 +191,7 @@ export interface ResolvedInputs {
   postmanGatewayBase: string;
   postmanIapubBase: string;
   postmanAppVersionBase?: string;
+  postmanWebBase?: string;
   githubRefName?: string;
   githubHeadRef?: string;
   githubRef?: string;
@@ -832,6 +835,7 @@ export function resolveInputs(
     postmanGatewayBase: endpointProfile.gatewayBaseUrl,
     postmanIapubBase: endpointProfile.iapubBaseUrl,
     postmanAppVersionBase: endpointProfile.appVersionBaseUrl,
+    postmanWebBase: endpointProfile.webBaseUrl,
     githubRefName: env.GITHUB_REF_NAME,
     githubHeadRef: env.GITHUB_HEAD_REF,
     githubRef: env.GITHUB_REF,
@@ -893,14 +897,26 @@ export function assertAdditionalCollectionsBranchSupported(
  * Tagged read-only Spec Hub view URL (R20): deep-links the exact published
  * version in CI logs / PR comments via the app's ?tagId=&versionLabel= params.
  */
+function resolveWebBaseUrl(
+  inputs: Pick<ResolvedInputs, 'postmanWebBase' | 'postmanStack' | 'postmanRegion'>
+): string {
+  const configured = String(inputs.postmanWebBase || '').trim();
+  const base =
+    configured ||
+    resolvePostmanEndpoints(inputs.postmanStack ?? 'prod', inputs.postmanRegion ?? 'us').webBaseUrl;
+  return base.replace(/\/+$/, '');
+}
+
 export function buildSpecVersionUrl(
   workspaceId: string,
   specId: string,
   tagId: string,
-  versionLabel: string
+  versionLabel: string,
+  webBaseUrl: string = POSTMAN_ENDPOINTS.prod.us.webBaseUrl
 ): string {
+  const base = String(webBaseUrl || POSTMAN_ENDPOINTS.prod.us.webBaseUrl).replace(/\/+$/, '');
   return (
-    'https://go.postman.co/workspace/' + workspaceId +
+    base + '/workspace/' + workspaceId +
     '/specification/' + specId +
     '?tagId=' + encodeURIComponent(tagId) +
     '&versionLabel=' + encodeURIComponent(versionLabel)
@@ -1688,6 +1704,7 @@ export async function runBootstrap(
       const session = getMemoizedSessionIdentity();
       const advised = adviseFromHttpError(error, {
         operation: 'Postman gateway operation',
+        apiBaseUrl: inputs.postmanApiBase,
         hasAccessToken: Boolean(inputs.postmanAccessToken),
         sessionTeamId: session?.teamId,
         sessionRoles: session?.roles,
@@ -1948,7 +1965,7 @@ async function provisionWorkspace(
   }
 
   outputs['workspace-id'] = workspaceId || '';
-  outputs['workspace-url'] = `https://go.postman.co/workspace/${workspaceId}`;
+  outputs['workspace-url'] = `${resolveWebBaseUrl(inputs)}/workspace/${workspaceId}`;
   outputs['workspace-name'] = workspaceName;
 
   const governanceGroupName = await resolveGovernanceGroupName(inputs, dependencies);
@@ -1973,6 +1990,7 @@ async function provisionWorkspace(
             error instanceof HttpError
               ? adviseFromHttpError(error, {
                   operation: 'governance assignment',
+                  apiBaseUrl: inputs.postmanApiBase,
                   hasAccessToken: Boolean(inputs.postmanAccessToken),
                   sessionTeamId: session?.teamId,
                   sessionRoles: session?.roles,
@@ -4973,6 +4991,7 @@ export function createBootstrapDependencies(
       ? createInternalIntegrationAdapter({
         accessToken: inputs.postmanAccessToken,
         tokenProvider,
+        apiBaseUrl: inputs.postmanApiBase,
         backend: inputs.integrationBackend,
         bifrostBaseUrl: inputs.postmanBifrostBase,
         gatewayBaseUrl: inputs.postmanGatewayBase,

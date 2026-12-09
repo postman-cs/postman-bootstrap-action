@@ -1,5 +1,7 @@
+import { POSTMAN_ENDPOINTS } from '@postman-cs/automation-core';
+
 const FLOOR_VERSION = '12.0.0';
-const DEFAULT_VERSION_BASE_URL = 'https://dl.pstmn.io';
+const DEFAULT_VERSION_BASE_URL = POSTMAN_ENDPOINTS.prod.us.appVersionBaseUrl;
 const VERSION_PATH = '/update/status?currentVersion=12.0.0&platform=osx_arm64';
 const VERSION_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 

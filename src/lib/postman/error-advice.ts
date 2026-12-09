@@ -1,8 +1,9 @@
-import type { HttpError } from '@postman-cs/automation-core';
+import { POSTMAN_ENDPOINTS, type HttpError } from '@postman-cs/automation-core';
 import type { SecretMasker } from '../secrets.js';
 
 export interface ErrorAdviceContext {
   operation: string;
+  apiBaseUrl?: string;
   hasAccessToken: boolean;
   sessionTeamId?: string;
   sessionRoles?: string[];
@@ -10,6 +11,10 @@ export interface ErrorAdviceContext {
   workspaceTeamId?: string;
   explicitTeamId?: string;
   mask: SecretMasker;
+}
+
+function normalizeApiBaseUrl(apiBaseUrl?: string): string {
+  return String(apiBaseUrl || POSTMAN_ENDPOINTS.prod.us.apiBaseUrl).replace(/\/+$/, '');
 }
 
 /** v0.14.2 createWorkspace guidance, single-sourced here so the texts cannot diverge. */
@@ -36,18 +41,22 @@ export function squadDiscoveryUnavailableAdvice(observedStatus: number | string)
   );
 }
 
-export function workspaceTeamIdUnauthorizedAdvice(targetTeamId: number | string): string {
+export function workspaceTeamIdUnauthorizedAdvice(
+  targetTeamId: number | string,
+  apiBaseUrl?: string
+): string {
   return (
     `The workspace-team-id input (${targetTeamId}) was rejected as unauthorized by the Postman API. ` +
     'In org-mode accounts it must be the numeric id of a sub-team this API key can access; ' +
-    'GET https://api.getpostman.com/teams lists the available sub-teams. ' +
+    `GET ${normalizeApiBaseUrl(apiBaseUrl)}/teams lists the available sub-teams. ` +
     'Fix the workspace-team-id value and re-run.'
   );
 }
 
 export function adviseFromWorkspaceCreateError(
   err: Error,
-  targetTeamId?: number | string
+  targetTeamId?: number | string,
+  apiBaseUrl?: string
 ): Error | undefined {
   if (err.message.includes('Only personal workspaces')) {
     return new Error(WORKSPACE_PERSONAL_ONLY_ADVICE, { cause: err });
@@ -56,7 +65,7 @@ export function adviseFromWorkspaceCreateError(
     targetTeamId != null &&
     err.message.includes('You are not authorized to perform this action')
   ) {
-    return new Error(workspaceTeamIdUnauthorizedAdvice(targetTeamId), { cause: err });
+    return new Error(workspaceTeamIdUnauthorizedAdvice(targetTeamId, apiBaseUrl), { cause: err });
   }
   return undefined;
 }
@@ -83,7 +92,7 @@ function forbiddenAdvice(ctx: ErrorAdviceContext): string {
   return (
     `postman: Bifrost refused ${ctx.operation || 'this operation'} with 403${sessionDetail}. ` +
     `The token's identity lacks permission for this endpoint${teamClause}. ` +
-    "Verify the token's role and that workspace-team-id / POSTMAN_TEAM_ID matches a sub-team from GET https://api.getpostman.com/teams."
+    `Verify the token's role and that workspace-team-id / POSTMAN_TEAM_ID matches a sub-team from GET ${normalizeApiBaseUrl(ctx.apiBaseUrl)}/teams.`
   );
 }
 

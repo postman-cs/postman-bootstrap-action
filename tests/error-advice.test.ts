@@ -308,4 +308,27 @@ describe('error advice', () => {
     expect(advised?.message).not.toMatch(/[\r\n\u2028\u2029]/);
     expect(advised?.cause).toBe(httpErr);
   });
+
+  it('interpolates the EU API base URL into 403 and workspace-team-id advice', () => {
+    const euApiBase = 'https://api.eu.postman.com';
+    expect(workspaceTeamIdUnauthorizedAdvice(132109, euApiBase)).toContain(
+      'GET https://api.eu.postman.com/teams'
+    );
+    const createAdvised = adviseFromWorkspaceCreateError(
+      new Error('POST https://api.eu.postman.com/workspaces failed: 403 - You are not authorized to perform this action'),
+      132109,
+      euApiBase
+    );
+    expect(createAdvised?.message).toContain('GET https://api.eu.postman.com/teams');
+
+    const httpErr = bifrostHttpError(
+      403,
+      '{"error":{"message":"You are not authorized to perform this action"}}'
+    );
+    const advised = adviseFromHttpError(
+      httpErr,
+      createContext({ apiBaseUrl: euApiBase, workspaceTeamId: '132109' })
+    );
+    expect(advised?.message).toContain('GET https://api.eu.postman.com/teams');
+  });
 });

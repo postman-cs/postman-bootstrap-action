@@ -271489,7 +271489,7 @@ var bootstrapActionContract = {
       allowedValues: ["none", "aws", "azure", "gcp"]
     },
     "postman-region": {
-      description: "Postman data residency region for public API and Postman CLI calls.",
+      description: "Postman data residency region for access-token minting and gateway calls.",
       required: false,
       default: "us",
       allowedValues: ["us", "eu"]
@@ -273259,488 +273259,6 @@ async function syncAdditionalCollections(options) {
   return results;
 }
 
-// src/lib/postman/base-urls.ts
-var POSTMAN_ENDPOINT_PROFILES = {
-  prod: {
-    apiBaseUrl: "https://api.getpostman.com",
-    bifrostBaseUrl: "https://bifrost-premium-https-v4.gw.postman.com",
-    appVersionBaseUrl: "https://dl.pstmn.io",
-    fallbackBaseUrl: "https://go.postman.co/_api",
-    cliInstallUrl: "https://dl-cli.pstmn.io/install/unix.sh",
-    cliWindowsInstallUrl: "https://dl-cli.pstmn.io/install/win64.ps1",
-    gatewayBaseUrl: "https://gateway.postman.com",
-    iapubBaseUrl: "https://iapub.postman.co"
-  },
-  beta: {
-    apiBaseUrl: "https://api.getpostman-beta.com",
-    bifrostBaseUrl: "https://bifrost-https-v4.gw.postman-beta.com",
-    appVersionBaseUrl: "https://dl.pstmn.io",
-    fallbackBaseUrl: "https://go.postman-beta.co/_api",
-    cliInstallUrl: "https://dl-cli.pstmn-beta.io/install/unix.sh",
-    cliWindowsInstallUrl: "https://dl-cli.pstmn-beta.io/install/win64.ps1",
-    gatewayBaseUrl: "https://gateway.postman-beta.com",
-    iapubBaseUrl: "https://iapub.postman.co"
-  }
-};
-var EU_PROD_ENDPOINTS = {
-  apiBaseUrl: "https://api.eu.postman.com",
-  bifrostBaseUrl: "https://bifrost-premium-https.gw.eu.postman.com",
-  fallbackBaseUrl: "https://go.eu.postman.co/_api",
-  gatewayBaseUrl: "https://gateway.eu.postman.com",
-  iapubBaseUrl: "https://iapub.eu.postman.co"
-};
-var EMULATOR_PROFILE_ENV = "POSTMAN_TEST_EMULATOR_PROFILE";
-var EMULATOR_PROFILE_NAME = "emulator";
-var ENDPOINT_OVERRIDE_ENV = {
-  apiBaseUrl: "POSTMAN_TEST_API_BASE_URL",
-  bifrostBaseUrl: "POSTMAN_TEST_BIFROST_BASE_URL",
-  gatewayBaseUrl: "POSTMAN_TEST_GATEWAY_BASE_URL",
-  iapubBaseUrl: "POSTMAN_TEST_IAPUB_BASE_URL",
-  appVersionBaseUrl: "POSTMAN_TEST_APP_VERSION_BASE_URL"
-};
-var OVERRIDE_FIELDS = Object.keys(ENDPOINT_OVERRIDE_ENV);
-function readEndpointEnv(env, name) {
-  return String(env[name] ?? "").trim();
-}
-function normalizeEndpointOverride(envName, raw) {
-  const invalid = (reason) => new Error(`ENDPOINT_PROFILE_OVERRIDE_INVALID: ${envName} ${reason}`);
-  let parsed;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw invalid("must be an absolute http(s) URL");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw invalid(`must use http or https, got "${parsed.protocol}"`);
-  }
-  if (parsed.username || parsed.password) {
-    throw invalid("must not embed credentials");
-  }
-  if (parsed.search || parsed.hash) {
-    throw invalid("must not carry a query string or fragment");
-  }
-  const hostname = parsed.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
-  const loopback = hostname === "localhost" || hostname === "::1" || /^127(?:\.\d{1,3}){3}$/.test(hostname);
-  if (!loopback) {
-    throw invalid("must use a loopback host (localhost, 127.0.0.0/8, or ::1)");
-  }
-  return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
-}
-function assertNoUnarmedOverrides(env) {
-  const set2 = OVERRIDE_FIELDS.map((field) => ENDPOINT_OVERRIDE_ENV[field]).filter(
-    (name) => Object.hasOwn(env, name)
-  );
-  if (set2.length > 0) {
-    throw new Error(
-      `ENDPOINT_PROFILE_NOT_ARMED: ${set2.join(", ")} set without ${EMULATOR_PROFILE_ENV}=${EMULATOR_PROFILE_NAME}; endpoint overrides are ignored unless the emulator profile is armed, so this would have hit live hosts.`
-    );
-  }
-}
-function parsePostmanRegion(value) {
-  const normalized = String(value || "us").trim().toLowerCase();
-  if (normalized === "us" || normalized === "eu") {
-    return normalized;
-  }
-  throw new Error(`Unsupported postman-region "${value}". Supported values: us, eu`);
-}
-function parsePostmanStack(value) {
-  const normalized = String(value || "prod").trim().toLowerCase();
-  if (normalized === "prod" || normalized === "beta") {
-    return normalized;
-  }
-  throw new Error(`Unsupported postman-stack "${value}". Supported values: prod, beta`);
-}
-function resolvePostmanEndpointProfile(stack, region = "us", env = process.env) {
-  if (stack === "beta" && region !== "us") {
-    throw new Error("postman-region=eu is only supported with postman-stack=prod");
-  }
-  const profile = region === "eu" ? { ...POSTMAN_ENDPOINT_PROFILES[stack], ...EU_PROD_ENDPOINTS } : POSTMAN_ENDPOINT_PROFILES[stack];
-  const profileName = readEndpointEnv(env, EMULATOR_PROFILE_ENV);
-  if (!profileName) {
-    assertNoUnarmedOverrides(env);
-    return profile;
-  }
-  if (profileName !== EMULATOR_PROFILE_NAME) {
-    throw new Error(
-      `ENDPOINT_PROFILE_UNKNOWN: ${EMULATOR_PROFILE_ENV}="${profileName}"; supported values: ${EMULATOR_PROFILE_NAME}`
-    );
-  }
-  const resolved = {};
-  for (const field of OVERRIDE_FIELDS) {
-    const envName = ENDPOINT_OVERRIDE_ENV[field];
-    const raw = readEndpointEnv(env, envName);
-    if (!raw) {
-      throw new Error(
-        `ENDPOINT_PROFILE_OVERRIDE_MISSING: ${envName} is required when ${EMULATOR_PROFILE_ENV}=${EMULATOR_PROFILE_NAME}; the emulator profile never falls back to a live host.`
-      );
-    }
-    resolved[field] = normalizeEndpointOverride(envName, raw);
-  }
-  return {
-    ...profile,
-    ...resolved,
-    fallbackBaseUrl: resolved.bifrostBaseUrl
-  };
-}
-
-// src/lib/postman/credential-identity.ts
-var sessionPath = "/api/sessions/current";
-var SESSION_MAX_ATTEMPTS = 3;
-var SESSION_RETRY_BASE_DELAY_MS = 500;
-var SESSION_RETRY_MAX_DELAY_MS = 8e3;
-var sessionMemo = /* @__PURE__ */ new Map();
-var memoizedSessionIdentity;
-var memoizedSessionFailure;
-function defaultSessionSleep(ms) {
-  return new Promise((resolve7) => setTimeout(resolve7, ms));
-}
-function defaultRandom() {
-  return Math.random();
-}
-function parseRetryAfterMs(value) {
-  const trimmed = value?.trim();
-  if (!trimmed) {
-    return void 0;
-  }
-  if (/^\d+$/.test(trimmed)) {
-    return Number(trimmed) * 1e3;
-  }
-  const dateMs = Date.parse(trimmed);
-  if (!Number.isNaN(dateMs)) {
-    return Math.max(0, dateMs - Date.now());
-  }
-  return void 0;
-}
-function parseRateLimitResetMs(value) {
-  const trimmed = value?.trim();
-  if (!trimmed || !/^\d+$/.test(trimmed)) {
-    return void 0;
-  }
-  const seconds = Number(trimmed);
-  const nowSeconds = Date.now() / 1e3;
-  if (seconds > nowSeconds) {
-    return Math.max(0, (seconds - nowSeconds) * 1e3);
-  }
-  return seconds * 1e3;
-}
-function computeSessionRetryDelayMs(response, attempt, random) {
-  const headers = response?.headers;
-  const signal = parseRetryAfterMs(headers?.get("retry-after") ?? null) ?? parseRateLimitResetMs(
-    headers?.get("ratelimit-reset") ?? headers?.get("x-ratelimit-reset") ?? null
-  );
-  if (signal !== void 0) {
-    return Math.min(Math.max(0, signal), SESSION_RETRY_MAX_DELAY_MS);
-  }
-  const ceiling = Math.min(SESSION_RETRY_MAX_DELAY_MS, SESSION_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1));
-  return Math.round(random() * ceiling);
-}
-function getMemoizedSessionIdentity() {
-  return memoizedSessionIdentity;
-}
-function getSessionResolutionFailure() {
-  return memoizedSessionFailure;
-}
-function asRecord3(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return void 0;
-  }
-  return value;
-}
-function coerceId(raw) {
-  return raw ? String(raw) : void 0;
-}
-function coerceText(raw) {
-  if (typeof raw !== "string") {
-    return void 0;
-  }
-  const trimmed = raw.trim();
-  return trimmed ? trimmed : void 0;
-}
-function normalizeBaseUrl(raw) {
-  return String(raw || "").replace(/\/+$/, "");
-}
-async function resolveSessionIdentity(opts) {
-  const accessToken = String(opts.accessToken || "").trim();
-  if (!accessToken) {
-    return void 0;
-  }
-  const baseUrl = normalizeBaseUrl(opts.iapubBaseUrl);
-  const memoKey = `${baseUrl}::${accessToken}`;
-  let pending = sessionMemo.get(memoKey);
-  if (!pending) {
-    pending = probeSessionIdentity(
-      baseUrl,
-      accessToken,
-      opts.fetchImpl ?? fetch,
-      Math.max(1, opts.maxAttempts ?? SESSION_MAX_ATTEMPTS),
-      opts.sleepImpl ?? defaultSessionSleep,
-      opts.randomImpl ?? defaultRandom,
-      opts.onRetry
-    );
-    sessionMemo.set(memoKey, pending);
-  }
-  return pending;
-}
-async function parseSessionResponse(response) {
-  let payload;
-  try {
-    payload = asRecord3(await response.json());
-  } catch {
-    return void 0;
-  }
-  if (!payload) {
-    return void 0;
-  }
-  const root = asRecord3(payload.session) ?? payload;
-  const identity = asRecord3(root.identity);
-  const data = asRecord3(root.data);
-  const user = asRecord3(data?.user);
-  const roleEntries = Array.isArray(user?.roles) ? user.roles.map((entry) => coerceText(entry) ?? coerceId(entry)).filter((entry) => Boolean(entry)) : [];
-  const singleRole = coerceText(user?.role);
-  const roles = roleEntries.length > 0 ? roleEntries : singleRole ? [singleRole] : void 0;
-  return {
-    source: "iapub/sessions",
-    userId: coerceId(identity?.user) ?? coerceId(user?.id),
-    fullName: coerceText(user?.fullName) ?? coerceText(user?.name) ?? coerceText(user?.username),
-    teamId: coerceId(identity?.team),
-    teamName: coerceText(user?.teamName),
-    teamDomain: coerceText(identity?.domain),
-    ...roles ? { roles } : {},
-    consumerType: coerceText(root.consumerType) ?? coerceText(data?.consumerType) ?? coerceText(user?.consumerType)
-  };
-}
-async function probeSessionIdentity(baseUrl, accessToken, fetchImpl, maxAttempts, sleepImpl, random, onRetry) {
-  let failure = "unavailable";
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    let response;
-    try {
-      response = await fetchImpl(`${baseUrl}${sessionPath}`, {
-        method: "GET",
-        headers: { "x-access-token": accessToken }
-      });
-    } catch {
-      failure = "unavailable";
-      if (attempt < maxAttempts) {
-        const delay = computeSessionRetryDelayMs(void 0, attempt, random);
-        onRetry?.({ class: "transport", attempt, delay });
-        await sleepImpl(delay);
-        continue;
-      }
-      break;
-    }
-    if (response.ok) {
-      const resolved = await parseSessionResponse(response);
-      if (resolved) {
-        memoizedSessionIdentity = resolved;
-        memoizedSessionFailure = void 0;
-        return resolved;
-      }
-      failure = "unavailable";
-      break;
-    }
-    if (response.status === 401 || response.status === 403) {
-      failure = "auth";
-      break;
-    }
-    if (response.status === 429 || response.status >= 500) {
-      failure = "unavailable";
-      if (attempt < maxAttempts) {
-        const delay = computeSessionRetryDelayMs(response, attempt, random);
-        onRetry?.({ class: "http", status: response.status, attempt, delay });
-        await sleepImpl(delay);
-        continue;
-      }
-      break;
-    }
-    failure = "unavailable";
-    break;
-  }
-  memoizedSessionFailure = failure;
-  return void 0;
-}
-function describeTeam(id) {
-  const label = id?.teamName ?? id?.teamDomain;
-  return `team ${id?.teamId ?? "unresolved"}${label ? ` (${label})` : ""}`;
-}
-function formatIdentityLine(id, mask) {
-  const teamPart = id.teamId ? describeTeam(id) : "team unresolved";
-  const domainPart = id.teamDomain ? `, domain ${id.teamDomain}` : "";
-  return mask(
-    `postman: access-token session identity - ${teamPart}${domainPart} [source: iapub/sessions]`
-  );
-}
-async function runCredentialPreflight(args) {
-  const mask = args.mask;
-  const accessToken = String(args.postmanAccessToken || "").trim();
-  if (!accessToken) {
-    args.log.info(mask("postman: Bifrost diagnostics limited: no access token"));
-    return;
-  }
-  let session;
-  try {
-    session = await resolveSessionIdentity({
-      iapubBaseUrl: args.iapubBaseUrl,
-      accessToken,
-      fetchImpl: args.fetchImpl,
-      ...args.sleepImpl ? { sleepImpl: args.sleepImpl } : {},
-      ...args.randomImpl ? { randomImpl: args.randomImpl } : {},
-      onRetry: args.onRetry
-    });
-  } catch (error) {
-    args.log.warning(
-      mask(
-        `postman: credential preflight could not resolve access-token session identity: ${error instanceof Error ? error.message : String(error)}`
-      )
-    );
-  }
-  if (session) {
-    args.log.info(formatIdentityLine(session, mask));
-    const consumerType = session.consumerType?.trim();
-    if (consumerType && consumerType.toLowerCase() !== "service_account") {
-      args.log.warning(
-        mask(
-          `postman: deprecation warning - postman-access-token resolved to consumerType ${consumerType}. postman-cs/postman-resolve-service-token-action is the primary CI path for service-account access tokens. The Postman CLI credential store populated by \`postman login\` is a legacy fallback for migration only.`
-        )
-      );
-    }
-  } else {
-    const failure = getSessionResolutionFailure();
-    const detail = failure === "auth" ? "the access token was rejected by iapub (401/403), so it is invalid or expired. Re-mint it with postman-resolve-service-token-action and re-run." : "iapub was unreachable after retries (network or 5xx). This is usually transient; re-run the job.";
-    const base = "postman: credential preflight could not resolve the access-token session identity from iapub: " + detail;
-    if (args.mode === "enforce") {
-      throw new Error(
-        mask(
-          `${base} (credential-preflight: enforce requires a resolvable session identity; use credential-preflight: warn to continue with reactive error guidance only.)`
-        )
-      );
-    }
-    args.log.warning(
-      mask(`${base} Continuing with reactive error guidance only (credential-preflight: warn).`)
-    );
-    return;
-  }
-}
-
-// src/lib/postman/create-reconciliation.ts
-var AmbiguousCreateMatchError = class extends Error {
-  code = "AMBIGUOUS_CREATE_MATCH";
-  identityKey;
-  matchCount;
-  constructor(identityKey, matchCount, detail) {
-    super(
-      detail ?? `Ambiguous create reconciliation for ${identityKey}: expected exactly one match, found ${matchCount}`
-    );
-    this.name = "AmbiguousCreateMatchError";
-    this.identityKey = identityKey;
-    this.matchCount = matchCount;
-  }
-};
-function isAbortLikeError(error) {
-  if (!error || typeof error !== "object") {
-    return false;
-  }
-  const name = error.name;
-  if (name === "AbortError" || name === "TimeoutError") {
-    return true;
-  }
-  if (typeof DOMException === "function" && error instanceof DOMException && error.name === "AbortError") {
-    return true;
-  }
-  const code = error.code;
-  if (code === "ABORT_ERR" || code === 20) {
-    return true;
-  }
-  const message = error instanceof Error ? error.message : String(error.message ?? "");
-  return /\b(?:This|The) operation was aborted\b/i.test(message);
-}
-function isAmbiguousTransportError(error) {
-  if (!error) {
-    return false;
-  }
-  if (error instanceof TypeError) {
-    return true;
-  }
-  if (typeof error !== "object") {
-    return false;
-  }
-  if (isAbortLikeError(error)) {
-    return true;
-  }
-  const status = error.status;
-  if (typeof status === "number") {
-    return status === 408 || status === 429 || status >= 500;
-  }
-  const message = error instanceof Error ? error.message : String(error.message ?? "");
-  return /(?:^|\D)(?:408|429|502|503|504)(?:\D|$)|ESOCKETTIMEDOUT|ETIMEDOUT|ECONNRESET|timeout|temporar(?:y|ily)|upstream/i.test(
-    message
-  );
-}
-function adoptExactMatch(identityKey, matches, formatMatch) {
-  if (matches.length === 0) {
-    return void 0;
-  }
-  if (matches.length === 1) {
-    return matches[0];
-  }
-  const detail = formatMatch ? `Ambiguous create reconciliation for ${identityKey}: expected exactly one match, found ${matches.length} (${matches.map(formatMatch).join(", ")})` : void 0;
-  throw new AmbiguousCreateMatchError(identityKey, matches.length, detail);
-}
-
-// src/lib/postman/error-advice.ts
-var WORKSPACE_PERSONAL_ONLY_ADVICE = "Workspace creation failed: This may be an Org-mode account that requires a workspace-team-id input. The Postman API does not allow creating team workspaces at the organization level. Use the workspace-team-id input to specify which sub-team should own this workspace.";
-function squadDiscoveryUnavailableAdvice(observedStatus) {
-  return `Cannot determine whether this is an Org-mode account: the Postman sub-team (squad) list could not be read (observed UMS status ${observedStatus}). Creating a workspace without that answer risks a personal-only workspace that org accounts reject with 403 on the visibility change. Set the workspace-team-id input to the numeric id of the sub-team that should own this workspace (GitHub Actions: workspace-team-id; env: POSTMAN_WORKSPACE_TEAM_ID; CLI: --workspace-team-id <id>). If you believe this account is genuinely not Org-mode, re-run once the squads endpoint is readable, or pass an existing workspace-id so no workspace has to be created.`;
-}
-function expiryAdvice(code) {
-  return `postman: Bifrost rejected the access token (${code}). Service-account access tokens expire after about 1 to 1.5 hours; this run likely outlived its token. Re-mint a fresh token with postman-resolve-service-token-action and re-run. If it was just minted, confirm postman-access-token is the token for the same parent org as postman-api-key.`;
-}
-function forbiddenAdvice(ctx) {
-  const sessionDetail = ctx.sessionTeamId ? ` while the access token is valid (it resolved to team ${ctx.sessionTeamId}${ctx.sessionRoles && ctx.sessionRoles.length > 0 ? `, roles [${ctx.sessionRoles.join(", ")}]` : ""}${ctx.sessionConsumerType ? `, consumerType ${ctx.sessionConsumerType}` : ""} at preflight)` : "";
-  const scopedTeamId = ctx.workspaceTeamId || ctx.explicitTeamId;
-  const teamClause = scopedTeamId ? `, or workspace-team-id ${scopedTeamId} names a sub-team it cannot act in` : ", or the workspace-team-id / POSTMAN_TEAM_ID in use names a sub-team it cannot act in";
-  return `postman: Bifrost refused ${ctx.operation || "this operation"} with 403${sessionDetail}. The token's identity lacks permission for this endpoint${teamClause}. Verify the token's role and that workspace-team-id / POSTMAN_TEAM_ID matches a sub-team from GET https://api.getpostman.com/teams.`;
-}
-function buildAdvice(status, body2, ctx) {
-  if (body2.includes("UNAUTHENTICATED")) {
-    return expiryAdvice("UNAUTHENTICATED");
-  }
-  if (body2.includes("authenticationError")) {
-    return expiryAdvice("authenticationError");
-  }
-  if (body2.includes("Only personal workspaces")) {
-    return WORKSPACE_PERSONAL_ONLY_ADVICE;
-  }
-  if (body2.includes("projectAlreadyConnected")) {
-    return `postman: ${ctx.operation || "this operation"} reports projectAlreadyConnected with no workspace id in the error body. The repository is already linked to a workspace this credential cannot see, usually one created by a different credential pair or sub-team. Delete the stale link or its workspace, then re-run with one credential pair from a single parent org.`;
-  }
-  if (body2.includes("invalidParamError") && body2.includes("already exists")) {
-    return `postman: ${ctx.operation || "this operation"} hit a duplicate resource error (invalidParamError: already exists). A matching resource already exists, possibly under another credential pair or sub-team where this credential cannot see it. Identify which workspace holds the existing resource and re-run with one credential pair from a single parent org.`;
-  }
-  if (body2.includes("Team feature is not available for your organization")) {
-    return `postman: ${ctx.operation || "this operation"} failed because the team feature is not available for this organization. The credential belongs to an account whose plan lacks team features; use credentials from the intended team and confirm the plan supports this operation.`;
-  }
-  if (body2.includes("You are not authorized to perform this action") || status === 403 && ctx.hasAccessToken) {
-    return forbiddenAdvice(ctx);
-  }
-  return void 0;
-}
-function toOneLine(value) {
-  return String(value || "").replace(/[\r\n\u2028\u2029]+/g, " ").replace(/[ \t\f\v]+/g, " ").trim();
-}
-function withUnderlyingCause(advice, causeText, mask) {
-  const cause = String(causeText || "").trim();
-  const composed = cause ? `${advice} Underlying cause: ${cause}` : advice;
-  return toOneLine(mask(composed));
-}
-function adviseFromHttpError(err, ctx) {
-  const body2 = err.responseBody || err.message || "";
-  const advice = buildAdvice(err.status, body2, ctx);
-  if (!advice) {
-    return void 0;
-  }
-  return new Error(withUnderlyingCause(advice, err.message, ctx.mask), { cause: err });
-}
-
 // node_modules/@postman-cs/automation-core/dist/ci-context.js
 function norm(value) {
   const trimmed = (value ?? "").trim();
@@ -274570,7 +274088,7 @@ function redactSecrets2(input, secretValues, replacement = REDACTED2) {
   }
   return output;
 }
-function toOneLine2(value) {
+function toOneLine(value) {
   const source = String(value ?? "");
   let output = "";
   let pendingSpace = false;
@@ -274614,7 +274132,7 @@ function truncate2(value, limit) {
 function buildMessage(init) {
   if (init.message !== void 0)
     return init.message;
-  const format3 = init.oneLine ? toOneLine2 : String;
+  const format3 = init.oneLine ? toOneLine : String;
   const method = String(init.method || "GET").toUpperCase();
   const status = `${init.status}${init.statusText ? ` ${init.statusText}` : ""}`;
   const url = format3(redactSecrets2(init.url, init.secretValues));
@@ -274716,7 +274234,7 @@ function fullJitterDelayMs(attempt, baseMs = 400, capMs = 5e3, random = Math.ran
   const delay = random() * ceiling;
   return rounding === "round" ? Math.round(delay) : Math.floor(delay);
 }
-function parseRetryAfterMs2(value, nowMs = Date.now()) {
+function parseRetryAfterMs(value, nowMs = Date.now()) {
   const trimmed = value?.trim();
   if (!trimmed)
     return void 0;
@@ -274733,12 +274251,152 @@ function isRetryableGatewayFailure(status, body2 = "") {
   return isTransientHttpStatus(status) || RETRYABLE_GATEWAY_BODY.test(body2);
 }
 
+// node_modules/@postman-cs/automation-core/dist/http/endpoints.js
+var PROD_US_ENDPOINTS = Object.freeze({
+  apiBaseUrl: "https://api.getpostman.com",
+  iapubBaseUrl: "https://iapub.postman.co",
+  bifrostBaseUrl: "https://bifrost-premium-https-v4.gw.postman.com",
+  fallbackBaseUrl: "https://go.postman.co/_api",
+  gatewayBaseUrl: "https://gateway.postman.com",
+  webBaseUrl: "https://go.postman.co",
+  observabilityBaseUrl: "https://api.observability.postman.com",
+  observabilityEnv: "production",
+  cliInstallUrl: "https://dl-cli.pstmn.io/install/unix.sh",
+  cliWindowsInstallUrl: "https://dl-cli.pstmn.io/install/win64.ps1",
+  appVersionBaseUrl: "https://dl.pstmn.io"
+});
+var PROD_EU_ENDPOINTS = Object.freeze({
+  apiBaseUrl: "https://api.eu.postman.com",
+  iapubBaseUrl: "https://iapub.eu.postman.co",
+  bifrostBaseUrl: "https://bifrost-premium-https.gw.eu.postman.com",
+  fallbackBaseUrl: "https://go.eu.postman.co/_api",
+  gatewayBaseUrl: "https://gateway.eu.postman.com",
+  webBaseUrl: "https://go.eu.postman.co",
+  observabilityBaseUrl: "https://api.observability.eu.postman.com",
+  observabilityEnv: "production",
+  cliInstallUrl: "https://dl-cli.pstmn.io/install/unix.sh",
+  cliWindowsInstallUrl: "https://dl-cli.pstmn.io/install/win64.ps1",
+  appVersionBaseUrl: "https://dl.pstmn.io"
+});
+var BETA_US_ENDPOINTS = Object.freeze({
+  apiBaseUrl: "https://api.getpostman-beta.com",
+  iapubBaseUrl: "https://iapub.postman.co",
+  bifrostBaseUrl: "https://bifrost-https-v4.gw.postman-beta.com",
+  fallbackBaseUrl: "https://go.postman-beta.co/_api",
+  gatewayBaseUrl: "https://gateway.postman-beta.com",
+  webBaseUrl: "https://go.postman-beta.co",
+  observabilityBaseUrl: "https://api.observability.postman-beta.com",
+  observabilityEnv: "beta",
+  cliInstallUrl: "https://dl-cli.pstmn-beta.io/install/unix.sh",
+  cliWindowsInstallUrl: "https://dl-cli.pstmn-beta.io/install/win64.ps1",
+  appVersionBaseUrl: "https://dl.pstmn.io"
+});
+var POSTMAN_ENDPOINTS = Object.freeze({
+  prod: Object.freeze({
+    us: PROD_US_ENDPOINTS,
+    eu: PROD_EU_ENDPOINTS
+  }),
+  beta: Object.freeze({
+    us: BETA_US_ENDPOINTS
+  })
+});
+var EMULATOR_PROFILE_ENV = "POSTMAN_TEST_EMULATOR_PROFILE";
+var EMULATOR_PROFILE_NAME = "emulator";
+function parsePostmanRegion(value) {
+  const normalized = String(value || "us").trim().toLowerCase();
+  if (normalized === "us" || normalized === "eu") {
+    return normalized;
+  }
+  throw new Error(`Unsupported postman-region "${toOneLine(String(value ?? ""))}". Supported values: us, eu`);
+}
+function parsePostmanStack(value) {
+  const normalized = String(value || "prod").trim().toLowerCase();
+  if (normalized === "prod" || normalized === "beta") {
+    return normalized;
+  }
+  throw new Error(`Unsupported postman-stack "${toOneLine(String(value ?? ""))}". Supported values: prod, beta`);
+}
+function resolvePostmanEndpoints(stack = "prod", region = "us") {
+  const normalizedStack = parsePostmanStack(stack);
+  const normalizedRegion = parsePostmanRegion(region);
+  if (normalizedStack === "beta" && normalizedRegion !== "us") {
+    throw new Error("postman-region=eu is only supported with postman-stack=prod");
+  }
+  const entry = normalizedStack === "beta" ? POSTMAN_ENDPOINTS.beta.us : POSTMAN_ENDPOINTS.prod[normalizedRegion];
+  return { ...entry };
+}
+function readEndpointEnv(env, name) {
+  return String(env[name] ?? "").trim();
+}
+function isLoopbackHost(rawHostname) {
+  const hostname = rawHostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  return hostname === "localhost" || hostname === "::1" || /^127(?:\.\d{1,3}){3}$/.test(hostname);
+}
+function normalizeEndpointOverride(envName, raw, nonLoopbackErrorCode) {
+  const invalid = (reason) => new Error(`ENDPOINT_PROFILE_OVERRIDE_INVALID: ${envName} ${reason}`);
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw invalid("must be an absolute http(s) URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw invalid(`must use http or https, got "${parsed.protocol}"`);
+  }
+  if (parsed.username || parsed.password) {
+    throw invalid("must not embed credentials");
+  }
+  if (parsed.search || parsed.hash) {
+    throw invalid("must not carry a query string or fragment");
+  }
+  if (!isLoopbackHost(parsed.hostname)) {
+    throw new Error(`${nonLoopbackErrorCode}: ${envName} must target a loopback host (localhost, 127.0.0.0/8, or ::1), got "${parsed.hostname}"; the emulator profile cannot redirect credential-bearing traffic to a remote host.`);
+  }
+  return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
+}
+function applyEmulatorEndpointOverrides(live, envMap, env = process.env, options) {
+  const fields = Object.keys(envMap);
+  const profileName = readEndpointEnv(env, EMULATOR_PROFILE_ENV);
+  if (!profileName) {
+    const set2 = fields.map((field) => envMap[field]).filter((name) => Object.hasOwn(env, name));
+    if (set2.length > 0) {
+      throw new Error(`ENDPOINT_PROFILE_NOT_ARMED: ${set2.join(", ")} set without ${EMULATOR_PROFILE_ENV}=${EMULATOR_PROFILE_NAME}; endpoint overrides are ignored unless the emulator profile is armed, so this would have hit live hosts.`);
+    }
+    return live;
+  }
+  if (profileName !== EMULATOR_PROFILE_NAME) {
+    throw new Error(`ENDPOINT_PROFILE_UNKNOWN: ${EMULATOR_PROFILE_ENV}="${toOneLine(profileName)}"; supported values: ${EMULATOR_PROFILE_NAME}`);
+  }
+  const nonLoopbackCode = options?.nonLoopbackErrorCode ?? "ENDPOINT_PROFILE_OVERRIDE_INVALID";
+  const resolved = {};
+  for (const field of fields) {
+    const envName = envMap[field];
+    const raw = readEndpointEnv(env, envName);
+    if (!raw) {
+      throw new Error(`ENDPOINT_PROFILE_OVERRIDE_MISSING: ${envName} is required when ${EMULATOR_PROFILE_ENV}=${EMULATOR_PROFILE_NAME}; the emulator profile never falls back to a live host.`);
+    }
+    resolved[field] = normalizeEndpointOverride(envName, raw, nonLoopbackCode);
+  }
+  const aliased = {};
+  if (options?.aliases) {
+    for (const [aliasKey, sourceKey] of Object.entries(options.aliases)) {
+      if (sourceKey === void 0)
+        continue;
+      if (!Object.hasOwn(resolved, sourceKey)) {
+        throw new Error(`ENDPOINT_PROFILE_ALIAS_INVALID: alias "${aliasKey}" references unknown override key "${String(sourceKey)}"`);
+      }
+      aliased[aliasKey] = resolved[sourceKey];
+    }
+  }
+  return { ...live, ...resolved, ...aliased };
+}
+
 // node_modules/@postman-cs/automation-core/dist/http/gateway-client.js
-var DEFAULT_POSTMAN_BIFROST_BASE_URL = "https://bifrost-premium-https-v4.gw.postman.com";
+var DEFAULT_POSTMAN_BIFROST_BASE_URL = POSTMAN_ENDPOINTS.prod.us.bifrostBaseUrl;
 function isExpiredAuthError(status, body2) {
   return status === 401 || body2.includes("UNAUTHENTICATED") || body2.includes("authenticationError");
 }
-function asRecord4(value) {
+function asRecord3(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
 function numericStatus(value) {
@@ -274876,11 +274534,11 @@ var AccessTokenGatewayClient = class {
     } catch {
       return void 0;
     }
-    const envelope = asRecord4(parsed);
+    const envelope = asRecord3(parsed);
     if (!envelope)
       return void 0;
     const error = envelope.error;
-    const errorRecord = asRecord4(error);
+    const errorRecord = asRecord3(error);
     const source = errorRecord ?? envelope;
     const status = numericStatus(source.status) ?? numericStatus(source.statusCode) ?? numericStatus(envelope.status) ?? numericStatus(envelope.statusCode);
     const hasError = error !== void 0 && error !== null && !(errorRecord && Object.keys(errorRecord).length === 0) || source.success === false || envelope.success === false || status !== void 0 && status >= 400;
@@ -275003,7 +274661,7 @@ var AccessTokenGatewayClient = class {
       }
       const transient = isRetryableGatewayFailure(effectiveStatus, inspected.body);
       if (this.shouldRetry(retryMode, effectiveStatus, inspected.body) && attempt < maxRetries) {
-        const retryAfterMs = inspected.innerStatus === void 0 ? parseRetryAfterMs2(inspected.response.headers.get("retry-after")) : void 0;
+        const retryAfterMs = inspected.innerStatus === void 0 ? parseRetryAfterMs(inspected.response.headers.get("retry-after")) : void 0;
         const delay = this.retryDelayMs(attempt, retryAfterMs);
         attempt += 1;
         this.emitRetryEvent({
@@ -275070,7 +274728,7 @@ var AccessTokenGatewayClient = class {
         continue;
       }
       if (this.shouldRetry(retryMode, response.status, body2) && attempt < maxRetries) {
-        const delay = this.retryDelayMs(attempt, parseRetryAfterMs2(response.headers.get("retry-after")));
+        const delay = this.retryDelayMs(attempt, parseRetryAfterMs(response.headers.get("retry-after")));
         attempt += 1;
         this.emitRetryEvent({
           class: "http",
@@ -275139,6 +274797,400 @@ var AccessTokenGatewayClient = class {
   }
 };
 
+// src/lib/postman/base-urls.ts
+function projectEndpointProfile(stack, region = "us") {
+  const endpoints = resolvePostmanEndpoints(stack, region);
+  return {
+    apiBaseUrl: endpoints.apiBaseUrl,
+    bifrostBaseUrl: endpoints.bifrostBaseUrl,
+    appVersionBaseUrl: endpoints.appVersionBaseUrl,
+    fallbackBaseUrl: endpoints.fallbackBaseUrl,
+    cliInstallUrl: endpoints.cliInstallUrl,
+    cliWindowsInstallUrl: endpoints.cliWindowsInstallUrl,
+    gatewayBaseUrl: endpoints.gatewayBaseUrl,
+    iapubBaseUrl: endpoints.iapubBaseUrl,
+    webBaseUrl: endpoints.webBaseUrl
+  };
+}
+var POSTMAN_ENDPOINT_PROFILES = {
+  prod: projectEndpointProfile("prod", "us"),
+  beta: projectEndpointProfile("beta", "us")
+};
+var ENDPOINT_OVERRIDE_ENV = {
+  apiBaseUrl: "POSTMAN_TEST_API_BASE_URL",
+  bifrostBaseUrl: "POSTMAN_TEST_BIFROST_BASE_URL",
+  gatewayBaseUrl: "POSTMAN_TEST_GATEWAY_BASE_URL",
+  iapubBaseUrl: "POSTMAN_TEST_IAPUB_BASE_URL",
+  appVersionBaseUrl: "POSTMAN_TEST_APP_VERSION_BASE_URL"
+};
+function resolvePostmanEndpointProfile(stack, region = "us", env = process.env) {
+  const live = projectEndpointProfile(stack, region);
+  return applyEmulatorEndpointOverrides(live, ENDPOINT_OVERRIDE_ENV, env, {
+    aliases: { fallbackBaseUrl: "bifrostBaseUrl" }
+  });
+}
+
+// src/lib/postman/credential-identity.ts
+var sessionPath = "/api/sessions/current";
+var SESSION_MAX_ATTEMPTS = 3;
+var SESSION_RETRY_BASE_DELAY_MS = 500;
+var SESSION_RETRY_MAX_DELAY_MS = 8e3;
+var sessionMemo = /* @__PURE__ */ new Map();
+var memoizedSessionIdentity;
+var memoizedSessionFailure;
+function defaultSessionSleep(ms) {
+  return new Promise((resolve7) => setTimeout(resolve7, ms));
+}
+function defaultRandom() {
+  return Math.random();
+}
+function parseRetryAfterMs2(value) {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return void 0;
+  }
+  if (/^\d+$/.test(trimmed)) {
+    return Number(trimmed) * 1e3;
+  }
+  const dateMs = Date.parse(trimmed);
+  if (!Number.isNaN(dateMs)) {
+    return Math.max(0, dateMs - Date.now());
+  }
+  return void 0;
+}
+function parseRateLimitResetMs(value) {
+  const trimmed = value?.trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) {
+    return void 0;
+  }
+  const seconds = Number(trimmed);
+  const nowSeconds = Date.now() / 1e3;
+  if (seconds > nowSeconds) {
+    return Math.max(0, (seconds - nowSeconds) * 1e3);
+  }
+  return seconds * 1e3;
+}
+function computeSessionRetryDelayMs(response, attempt, random) {
+  const headers = response?.headers;
+  const signal = parseRetryAfterMs2(headers?.get("retry-after") ?? null) ?? parseRateLimitResetMs(
+    headers?.get("ratelimit-reset") ?? headers?.get("x-ratelimit-reset") ?? null
+  );
+  if (signal !== void 0) {
+    return Math.min(Math.max(0, signal), SESSION_RETRY_MAX_DELAY_MS);
+  }
+  const ceiling = Math.min(SESSION_RETRY_MAX_DELAY_MS, SESSION_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1));
+  return Math.round(random() * ceiling);
+}
+function getMemoizedSessionIdentity() {
+  return memoizedSessionIdentity;
+}
+function getSessionResolutionFailure() {
+  return memoizedSessionFailure;
+}
+function asRecord4(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return void 0;
+  }
+  return value;
+}
+function coerceId(raw) {
+  return raw ? String(raw) : void 0;
+}
+function coerceText(raw) {
+  if (typeof raw !== "string") {
+    return void 0;
+  }
+  const trimmed = raw.trim();
+  return trimmed ? trimmed : void 0;
+}
+function normalizeBaseUrl(raw) {
+  return String(raw || "").replace(/\/+$/, "");
+}
+async function resolveSessionIdentity(opts) {
+  const accessToken = String(opts.accessToken || "").trim();
+  if (!accessToken) {
+    return void 0;
+  }
+  const baseUrl = normalizeBaseUrl(opts.iapubBaseUrl);
+  const memoKey = `${baseUrl}::${accessToken}`;
+  let pending = sessionMemo.get(memoKey);
+  if (!pending) {
+    pending = probeSessionIdentity(
+      baseUrl,
+      accessToken,
+      opts.fetchImpl ?? fetch,
+      Math.max(1, opts.maxAttempts ?? SESSION_MAX_ATTEMPTS),
+      opts.sleepImpl ?? defaultSessionSleep,
+      opts.randomImpl ?? defaultRandom,
+      opts.onRetry
+    );
+    sessionMemo.set(memoKey, pending);
+  }
+  return pending;
+}
+async function parseSessionResponse(response) {
+  let payload;
+  try {
+    payload = asRecord4(await response.json());
+  } catch {
+    return void 0;
+  }
+  if (!payload) {
+    return void 0;
+  }
+  const root = asRecord4(payload.session) ?? payload;
+  const identity = asRecord4(root.identity);
+  const data = asRecord4(root.data);
+  const user = asRecord4(data?.user);
+  const roleEntries = Array.isArray(user?.roles) ? user.roles.map((entry) => coerceText(entry) ?? coerceId(entry)).filter((entry) => Boolean(entry)) : [];
+  const singleRole = coerceText(user?.role);
+  const roles = roleEntries.length > 0 ? roleEntries : singleRole ? [singleRole] : void 0;
+  return {
+    source: "iapub/sessions",
+    userId: coerceId(identity?.user) ?? coerceId(user?.id),
+    fullName: coerceText(user?.fullName) ?? coerceText(user?.name) ?? coerceText(user?.username),
+    teamId: coerceId(identity?.team),
+    teamName: coerceText(user?.teamName),
+    teamDomain: coerceText(identity?.domain),
+    ...roles ? { roles } : {},
+    consumerType: coerceText(root.consumerType) ?? coerceText(data?.consumerType) ?? coerceText(user?.consumerType)
+  };
+}
+async function probeSessionIdentity(baseUrl, accessToken, fetchImpl, maxAttempts, sleepImpl, random, onRetry) {
+  let failure = "unavailable";
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let response;
+    try {
+      response = await fetchImpl(`${baseUrl}${sessionPath}`, {
+        method: "GET",
+        headers: { "x-access-token": accessToken }
+      });
+    } catch {
+      failure = "unavailable";
+      if (attempt < maxAttempts) {
+        const delay = computeSessionRetryDelayMs(void 0, attempt, random);
+        onRetry?.({ class: "transport", attempt, delay });
+        await sleepImpl(delay);
+        continue;
+      }
+      break;
+    }
+    if (response.ok) {
+      const resolved = await parseSessionResponse(response);
+      if (resolved) {
+        memoizedSessionIdentity = resolved;
+        memoizedSessionFailure = void 0;
+        return resolved;
+      }
+      failure = "unavailable";
+      break;
+    }
+    if (response.status === 401 || response.status === 403) {
+      failure = "auth";
+      break;
+    }
+    if (response.status === 429 || response.status >= 500) {
+      failure = "unavailable";
+      if (attempt < maxAttempts) {
+        const delay = computeSessionRetryDelayMs(response, attempt, random);
+        onRetry?.({ class: "http", status: response.status, attempt, delay });
+        await sleepImpl(delay);
+        continue;
+      }
+      break;
+    }
+    failure = "unavailable";
+    break;
+  }
+  memoizedSessionFailure = failure;
+  return void 0;
+}
+function describeTeam(id) {
+  const label = id?.teamName ?? id?.teamDomain;
+  return `team ${id?.teamId ?? "unresolved"}${label ? ` (${label})` : ""}`;
+}
+function formatIdentityLine(id, mask) {
+  const teamPart = id.teamId ? describeTeam(id) : "team unresolved";
+  const domainPart = id.teamDomain ? `, domain ${id.teamDomain}` : "";
+  return mask(
+    `postman: access-token session identity - ${teamPart}${domainPart} [source: iapub/sessions]`
+  );
+}
+async function runCredentialPreflight(args) {
+  const mask = args.mask;
+  const accessToken = String(args.postmanAccessToken || "").trim();
+  if (!accessToken) {
+    args.log.info(mask("postman: Bifrost diagnostics limited: no access token"));
+    return;
+  }
+  let session;
+  try {
+    session = await resolveSessionIdentity({
+      iapubBaseUrl: args.iapubBaseUrl,
+      accessToken,
+      fetchImpl: args.fetchImpl,
+      ...args.sleepImpl ? { sleepImpl: args.sleepImpl } : {},
+      ...args.randomImpl ? { randomImpl: args.randomImpl } : {},
+      onRetry: args.onRetry
+    });
+  } catch (error) {
+    args.log.warning(
+      mask(
+        `postman: credential preflight could not resolve access-token session identity: ${error instanceof Error ? error.message : String(error)}`
+      )
+    );
+  }
+  if (session) {
+    args.log.info(formatIdentityLine(session, mask));
+    const consumerType = session.consumerType?.trim();
+    if (consumerType && consumerType.toLowerCase() !== "service_account") {
+      args.log.warning(
+        mask(
+          `postman: deprecation warning - postman-access-token resolved to consumerType ${consumerType}. postman-cs/postman-resolve-service-token-action is the primary CI path for service-account access tokens. The Postman CLI credential store populated by \`postman login\` is a legacy fallback for migration only.`
+        )
+      );
+    }
+  } else {
+    const failure = getSessionResolutionFailure();
+    const detail = failure === "auth" ? "the access token was rejected by iapub (401/403), so it is invalid or expired. Re-mint it with postman-resolve-service-token-action and re-run." : "iapub was unreachable after retries (network or 5xx). This is usually transient; re-run the job.";
+    const base = "postman: credential preflight could not resolve the access-token session identity from iapub: " + detail;
+    if (args.mode === "enforce") {
+      throw new Error(
+        mask(
+          `${base} (credential-preflight: enforce requires a resolvable session identity; use credential-preflight: warn to continue with reactive error guidance only.)`
+        )
+      );
+    }
+    args.log.warning(
+      mask(`${base} Continuing with reactive error guidance only (credential-preflight: warn).`)
+    );
+    return;
+  }
+}
+
+// src/lib/postman/create-reconciliation.ts
+var AmbiguousCreateMatchError = class extends Error {
+  code = "AMBIGUOUS_CREATE_MATCH";
+  identityKey;
+  matchCount;
+  constructor(identityKey, matchCount, detail) {
+    super(
+      detail ?? `Ambiguous create reconciliation for ${identityKey}: expected exactly one match, found ${matchCount}`
+    );
+    this.name = "AmbiguousCreateMatchError";
+    this.identityKey = identityKey;
+    this.matchCount = matchCount;
+  }
+};
+function isAbortLikeError(error) {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const name = error.name;
+  if (name === "AbortError" || name === "TimeoutError") {
+    return true;
+  }
+  if (typeof DOMException === "function" && error instanceof DOMException && error.name === "AbortError") {
+    return true;
+  }
+  const code = error.code;
+  if (code === "ABORT_ERR" || code === 20) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error.message ?? "");
+  return /\b(?:This|The) operation was aborted\b/i.test(message);
+}
+function isAmbiguousTransportError(error) {
+  if (!error) {
+    return false;
+  }
+  if (error instanceof TypeError) {
+    return true;
+  }
+  if (typeof error !== "object") {
+    return false;
+  }
+  if (isAbortLikeError(error)) {
+    return true;
+  }
+  const status = error.status;
+  if (typeof status === "number") {
+    return status === 408 || status === 429 || status >= 500;
+  }
+  const message = error instanceof Error ? error.message : String(error.message ?? "");
+  return /(?:^|\D)(?:408|429|502|503|504)(?:\D|$)|ESOCKETTIMEDOUT|ETIMEDOUT|ECONNRESET|timeout|temporar(?:y|ily)|upstream/i.test(
+    message
+  );
+}
+function adoptExactMatch(identityKey, matches, formatMatch) {
+  if (matches.length === 0) {
+    return void 0;
+  }
+  if (matches.length === 1) {
+    return matches[0];
+  }
+  const detail = formatMatch ? `Ambiguous create reconciliation for ${identityKey}: expected exactly one match, found ${matches.length} (${matches.map(formatMatch).join(", ")})` : void 0;
+  throw new AmbiguousCreateMatchError(identityKey, matches.length, detail);
+}
+
+// src/lib/postman/error-advice.ts
+function normalizeApiBaseUrl(apiBaseUrl) {
+  return String(apiBaseUrl || POSTMAN_ENDPOINTS.prod.us.apiBaseUrl).replace(/\/+$/, "");
+}
+var WORKSPACE_PERSONAL_ONLY_ADVICE = "Workspace creation failed: This may be an Org-mode account that requires a workspace-team-id input. The Postman API does not allow creating team workspaces at the organization level. Use the workspace-team-id input to specify which sub-team should own this workspace.";
+function squadDiscoveryUnavailableAdvice(observedStatus) {
+  return `Cannot determine whether this is an Org-mode account: the Postman sub-team (squad) list could not be read (observed UMS status ${observedStatus}). Creating a workspace without that answer risks a personal-only workspace that org accounts reject with 403 on the visibility change. Set the workspace-team-id input to the numeric id of the sub-team that should own this workspace (GitHub Actions: workspace-team-id; env: POSTMAN_WORKSPACE_TEAM_ID; CLI: --workspace-team-id <id>). If you believe this account is genuinely not Org-mode, re-run once the squads endpoint is readable, or pass an existing workspace-id so no workspace has to be created.`;
+}
+function expiryAdvice(code) {
+  return `postman: Bifrost rejected the access token (${code}). Service-account access tokens expire after about 1 to 1.5 hours; this run likely outlived its token. Re-mint a fresh token with postman-resolve-service-token-action and re-run. If it was just minted, confirm postman-access-token is the token for the same parent org as postman-api-key.`;
+}
+function forbiddenAdvice(ctx) {
+  const sessionDetail = ctx.sessionTeamId ? ` while the access token is valid (it resolved to team ${ctx.sessionTeamId}${ctx.sessionRoles && ctx.sessionRoles.length > 0 ? `, roles [${ctx.sessionRoles.join(", ")}]` : ""}${ctx.sessionConsumerType ? `, consumerType ${ctx.sessionConsumerType}` : ""} at preflight)` : "";
+  const scopedTeamId = ctx.workspaceTeamId || ctx.explicitTeamId;
+  const teamClause = scopedTeamId ? `, or workspace-team-id ${scopedTeamId} names a sub-team it cannot act in` : ", or the workspace-team-id / POSTMAN_TEAM_ID in use names a sub-team it cannot act in";
+  return `postman: Bifrost refused ${ctx.operation || "this operation"} with 403${sessionDetail}. The token's identity lacks permission for this endpoint${teamClause}. Verify the token's role and that workspace-team-id / POSTMAN_TEAM_ID matches a sub-team from GET ${normalizeApiBaseUrl(ctx.apiBaseUrl)}/teams.`;
+}
+function buildAdvice(status, body2, ctx) {
+  if (body2.includes("UNAUTHENTICATED")) {
+    return expiryAdvice("UNAUTHENTICATED");
+  }
+  if (body2.includes("authenticationError")) {
+    return expiryAdvice("authenticationError");
+  }
+  if (body2.includes("Only personal workspaces")) {
+    return WORKSPACE_PERSONAL_ONLY_ADVICE;
+  }
+  if (body2.includes("projectAlreadyConnected")) {
+    return `postman: ${ctx.operation || "this operation"} reports projectAlreadyConnected with no workspace id in the error body. The repository is already linked to a workspace this credential cannot see, usually one created by a different credential pair or sub-team. Delete the stale link or its workspace, then re-run with one credential pair from a single parent org.`;
+  }
+  if (body2.includes("invalidParamError") && body2.includes("already exists")) {
+    return `postman: ${ctx.operation || "this operation"} hit a duplicate resource error (invalidParamError: already exists). A matching resource already exists, possibly under another credential pair or sub-team where this credential cannot see it. Identify which workspace holds the existing resource and re-run with one credential pair from a single parent org.`;
+  }
+  if (body2.includes("Team feature is not available for your organization")) {
+    return `postman: ${ctx.operation || "this operation"} failed because the team feature is not available for this organization. The credential belongs to an account whose plan lacks team features; use credentials from the intended team and confirm the plan supports this operation.`;
+  }
+  if (body2.includes("You are not authorized to perform this action") || status === 403 && ctx.hasAccessToken) {
+    return forbiddenAdvice(ctx);
+  }
+  return void 0;
+}
+function toOneLine2(value) {
+  return String(value || "").replace(/[\r\n\u2028\u2029]+/g, " ").replace(/[ \t\f\v]+/g, " ").trim();
+}
+function withUnderlyingCause(advice, causeText, mask) {
+  const cause = String(causeText || "").trim();
+  const composed = cause ? `${advice} Underlying cause: ${cause}` : advice;
+  return toOneLine2(mask(composed));
+}
+function adviseFromHttpError(err, ctx) {
+  const body2 = err.responseBody || err.message || "";
+  const advice = buildAdvice(err.status, body2, ctx);
+  if (!advice) {
+    return void 0;
+  }
+  return new Error(withUnderlyingCause(advice, err.message, ctx.mask), { cause: err });
+}
+
 // src/lib/postman/git-url.ts
 function normalizeGitRepoUrl(url) {
   const raw = String(url || "").trim();
@@ -275160,7 +275212,7 @@ function normalizeGitRepoUrl(url) {
 
 // src/lib/postman/app-version.ts
 var FLOOR_VERSION = "12.0.0";
-var DEFAULT_VERSION_BASE_URL = "https://dl.pstmn.io";
+var DEFAULT_VERSION_BASE_URL = POSTMAN_ENDPOINTS.prod.us.appVersionBaseUrl;
 var VERSION_PATH = "/update/status?currentVersion=12.0.0&platform=osx_arm64";
 var VERSION_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 var PostmanAppVersionProvider = class {
@@ -275224,6 +275276,7 @@ var BifrostInternalIntegrationAdapter = class _BifrostInternalIntegrationAdapter
   static RECOGNIZED_RELATION_STATES = /* @__PURE__ */ new Set(["in-sync", "out-of-sync"]);
   accessToken;
   tokenProvider;
+  apiBaseUrl;
   appVersionProvider;
   bifrostBaseUrl;
   fetchImpl;
@@ -275235,6 +275288,9 @@ var BifrostInternalIntegrationAdapter = class _BifrostInternalIntegrationAdapter
   constructor(options) {
     this.accessToken = String(options.accessToken || "").trim();
     this.tokenProvider = options.tokenProvider;
+    this.apiBaseUrl = String(
+      options.apiBaseUrl || POSTMAN_ENDPOINT_PROFILES.prod.apiBaseUrl
+    ).replace(/\/+$/, "");
     this.bifrostBaseUrl = String(
       options.bifrostBaseUrl || POSTMAN_ENDPOINT_PROFILES.prod.bifrostBaseUrl
     ).replace(/\/+$/, "");
@@ -275260,6 +275316,7 @@ var BifrostInternalIntegrationAdapter = class _BifrostInternalIntegrationAdapter
     const session = getMemoizedSessionIdentity();
     return {
       operation: operation2,
+      apiBaseUrl: this.apiBaseUrl,
       hasAccessToken: Boolean(this.currentToken()),
       sessionTeamId: session?.teamId,
       sessionRoles: session?.roles,
@@ -306082,7 +306139,7 @@ function parseAssetMarker(description) {
 var multifile_spec_sync_default = {
   schemaVersion: 1,
   testedAt: "2026-08-28T17:35:35.305Z",
-  bootstrapCommit: "cb92799b20a221d5ad21bd0c276f8cb505264ba0",
+  bootstrapCommit: "b6f1731a0c3d6712628da7357004935dc26c1d98",
   legs: [
     {
       mode: "nonorg",
@@ -342567,6 +342624,7 @@ function resolveInputs(env = process.env) {
     postmanGatewayBase: endpointProfile.gatewayBaseUrl,
     postmanIapubBase: endpointProfile.iapubBaseUrl,
     postmanAppVersionBase: endpointProfile.appVersionBaseUrl,
+    postmanWebBase: endpointProfile.webBaseUrl,
     githubRefName: env.GITHUB_REF_NAME,
     githubHeadRef: env.GITHUB_HEAD_REF,
     githubRef: env.GITHUB_REF,
@@ -342604,6 +342662,11 @@ function assertAdditionalCollectionsBranchSupported(inputs, decision, options = 
       `CONTRACT_BRANCH_CANONICAL_WRITE: onboarding-scope=spec-with-additional-collections does not sync authored collections from ${decision.tier} runs`
     );
   }
+}
+function resolveWebBaseUrl(inputs) {
+  const configured = String(inputs.postmanWebBase || "").trim();
+  const base = configured || resolvePostmanEndpoints(inputs.postmanStack ?? "prod", inputs.postmanRegion ?? "us").webBaseUrl;
+  return base.replace(/\/+$/, "");
 }
 function embedSpecBranchMarker(content, decision, repo, previousContent) {
   if (decision.tier !== "preview" && decision.tier !== "channel" || !decision.identity.headBranch || !repo) {
@@ -343012,6 +343075,7 @@ async function runBootstrap(inputs, dependencies) {
       const session = getMemoizedSessionIdentity();
       const advised = adviseFromHttpError(error, {
         operation: "Postman gateway operation",
+        apiBaseUrl: inputs.postmanApiBase,
         hasAccessToken: Boolean(inputs.postmanAccessToken),
         sessionTeamId: session?.teamId,
         sessionRoles: session?.roles,
@@ -343190,7 +343254,7 @@ For CLI usage, pass --workspace-team-id <id> or export POSTMAN_WORKSPACE_TEAM_ID
     }
   }
   outputs["workspace-id"] = workspaceId || "";
-  outputs["workspace-url"] = `https://go.postman.co/workspace/${workspaceId}`;
+  outputs["workspace-url"] = `${resolveWebBaseUrl(inputs)}/workspace/${workspaceId}`;
   outputs["workspace-name"] = workspaceName;
   const governanceGroupName = await resolveGovernanceGroupName(inputs, dependencies);
   const shouldAssignGovernance = Boolean(inputs.domain || governanceGroupName);
@@ -343211,6 +343275,7 @@ For CLI usage, pass --workspace-team-id <id> or export POSTMAN_WORKSPACE_TEAM_ID
           const mask = createBootstrapSecretMasker(inputs);
           const advised = error instanceof HttpError ? adviseFromHttpError(error, {
             operation: "governance assignment",
+            apiBaseUrl: inputs.postmanApiBase,
             hasAccessToken: Boolean(inputs.postmanAccessToken),
             sessionTeamId: session?.teamId,
             sessionRoles: session?.roles,
@@ -345393,6 +345458,7 @@ function createBootstrapDependencies(inputs, factories, orgMode = false) {
   const internalIntegration = inputs.postmanAccessToken ? createInternalIntegrationAdapter({
     accessToken: inputs.postmanAccessToken,
     tokenProvider,
+    apiBaseUrl: inputs.postmanApiBase,
     backend: inputs.integrationBackend,
     bifrostBaseUrl: inputs.postmanBifrostBase,
     gatewayBaseUrl: inputs.postmanGatewayBase,

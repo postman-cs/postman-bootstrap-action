@@ -269,7 +269,7 @@ export const bootstrapActionContract: ActionContract = {
       allowedValues: ['none', 'aws', 'azure', 'gcp']
     },
     'postman-region': {
-      description: 'Postman data residency region for public API and Postman CLI calls.',
+      description: 'Postman data residency region for access-token minting and gateway calls.',
       required: false,
       default: 'us',
       allowedValues: ['us', 'eu']

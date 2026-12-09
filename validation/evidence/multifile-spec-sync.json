@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "testedAt": "2026-08-28T17:35:35.305Z",
-  "bootstrapCommit": "cb92799b20a221d5ad21bd0c276f8cb505264ba0",
+  "bootstrapCommit": "b6f1731a0c3d6712628da7357004935dc26c1d98",
   "legs": [
     {
       "mode": "nonorg",

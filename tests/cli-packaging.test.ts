@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { access, constants, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { access, chmod, constants, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,10 +33,27 @@ async function trackedDistEntries(): Promise<string[]> {
 async function checkoutTrackedDist(): Promise<string> {
   const root = await makeTempDir('postman-bootstrap-dist-snapshot-');
   const entries = await trackedDistEntries();
-  await execFileAsync('git', ['checkout-index', `--prefix=${root}${path.sep}`, '--', 'package.json', ...entries], {
+  const staged = await execFileAsync('git', ['ls-files', '--stage', '--', 'package.json', ...entries], {
     cwd: repoRoot,
     encoding: 'utf8'
   });
+  for (const line of staged.stdout.split(/\r?\n/).filter(Boolean)) {
+    const tabIndex = line.indexOf('\t');
+    if (tabIndex === -1) continue;
+    const mode = line.slice(0, line.indexOf(' '));
+    const entryPath = line.slice(tabIndex + 1);
+    const { stdout } = await execFileAsync('git', ['show', `:${entryPath}`], {
+      cwd: repoRoot,
+      encoding: 'buffer',
+      maxBuffer: 64 * 1024 * 1024
+    });
+    const destination = path.join(root, entryPath);
+    await mkdir(path.dirname(destination), { recursive: true });
+    await writeFile(destination, stdout);
+    if (process.platform !== 'win32') {
+      await chmod(destination, mode === '100755' ? 0o755 : 0o644);
+    }
+  }
   return path.join(root, 'dist');
 }
 

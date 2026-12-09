@@ -29,6 +29,7 @@ done
 # src/lib/postman/spec-file-reconcile.ts, so a receipt edit is a dist edit.
 # Local mirror of the CI gate. A red tree must never reach the remote; CI on
 # the pull request remains the merge authority (required status checks).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 npm run typecheck && npm run lint && npm test || {
   echo "local gate failed (typecheck/lint/test); fix before pushing." >&2
   exit 1

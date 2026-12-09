@@ -43,6 +43,7 @@ export interface InternalIntegrationAdapterOptions {
    * reconstructing the adapter; `accessToken` remains the back-compat seed.
    */
   tokenProvider?: AccessTokenProvider;
+  apiBaseUrl?: string;
   backend: string;
   bifrostBaseUrl?: string;
   fetchImpl?: typeof fetch;
@@ -113,6 +114,7 @@ class BifrostInternalIntegrationAdapter implements InternalIntegrationAdapter {
 
   private readonly accessToken: string;
   private readonly tokenProvider?: AccessTokenProvider;
+  private readonly apiBaseUrl: string;
   private readonly appVersionProvider: AppVersionProvider;
   private readonly bifrostBaseUrl: string;
   private readonly fetchImpl: typeof fetch;
@@ -125,6 +127,9 @@ class BifrostInternalIntegrationAdapter implements InternalIntegrationAdapter {
   constructor(options: InternalIntegrationAdapterOptions) {
     this.accessToken = String(options.accessToken || '').trim();
     this.tokenProvider = options.tokenProvider;
+    this.apiBaseUrl = String(
+      options.apiBaseUrl || POSTMAN_ENDPOINT_PROFILES.prod.apiBaseUrl
+    ).replace(/\/+$/, '');
     this.bifrostBaseUrl = String(
       options.bifrostBaseUrl || POSTMAN_ENDPOINT_PROFILES.prod.bifrostBaseUrl
     ).replace(/\/+$/, '');
@@ -155,6 +160,7 @@ class BifrostInternalIntegrationAdapter implements InternalIntegrationAdapter {
     const session = getMemoizedSessionIdentity();
     return {
       operation,
+      apiBaseUrl: this.apiBaseUrl,
       hasAccessToken: Boolean(this.currentToken()),
       sessionTeamId: session?.teamId,
       sessionRoles: session?.roles,

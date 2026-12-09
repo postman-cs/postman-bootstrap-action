@@ -5878,6 +5878,50 @@ describe('OpenAPI 3.0 lint compatibility', () => {
     expect(outputs['workspace-id']).toBe('ws-override');
   });
 
+  it('emits an EU workspace-url when postmanRegion is eu', async () => {
+    const { core, outputs } = createCoreStub();
+    const execStub = createExecStub();
+    const ioStub = createIoStub();
+    const postman = {
+      addAdminsToWorkspace: vi.fn().mockResolvedValue(undefined),
+      createWorkspace: vi.fn().mockResolvedValue({ id: 'ws-eu-1' }),
+      findWorkspacesByName: vi.fn().mockResolvedValue([]),
+      generateCollection: vi.fn().mockResolvedValue('col-1'),
+      getAutoDerivedTeamId: vi.fn().mockResolvedValue('12345'),
+      getTeams: vi.fn().mockResolvedValue([
+        { id: 12345, name: 'eu-team', handle: 'euteam', organizationId: null }
+      ]),
+      getWorkspaceGitRepoUrl: vi.fn().mockResolvedValue(null),
+      getWorkspaceVisibility: vi.fn().mockResolvedValue('team'),
+      injectContractTests: vi.fn().mockResolvedValue([]),
+      injectTests: vi.fn().mockResolvedValue(undefined),
+      inviteRequesterToWorkspace: vi.fn().mockResolvedValue(undefined),
+      tagCollection: vi.fn().mockResolvedValue(undefined),
+      uploadSpec: vi.fn().mockResolvedValue('spec-123'),
+      updateSpec: vi.fn().mockResolvedValue(undefined),
+      getSpecContent: vi.fn().mockResolvedValue(PREVIOUS_SPEC_31)
+    };
+    const specFetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(VALID_SPEC_31, { status: 200 })
+    );
+
+    await runBootstrap(
+      createInputs({
+        postmanRegion: 'eu',
+        postmanWebBase: 'https://go.eu.postman.co'
+      }),
+      {
+        core,
+        exec: execStub,
+        io: ioStub,
+        postman: withContractHelpers(postman),
+        specFetcher
+      }
+    );
+
+    expect(outputs['workspace-url']).toBe('https://go.eu.postman.co/workspace/ws-eu-1');
+  });
+
   it('does not flag org-mode when a single team has a null organizationId (non-org account)', async () => {
     // Negative case: single-team accounts that are NOT org-mode must keep
     // proceeding to workspace creation. A null organizationId on the one and

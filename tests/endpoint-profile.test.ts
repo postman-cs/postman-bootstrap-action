@@ -7,7 +7,7 @@ import {
   POSTMAN_ENDPOINT_PROFILES,
   resolvePostmanEndpointProfile
 } from '../src/lib/postman/base-urls.js';
-import { resolveInputs } from '../src/index.js';
+import { buildSpecVersionUrl, resolveInputs } from '../src/index.js';
 
 function armed(overrides: Record<string, string>): Record<string, string | undefined> {
   return { [EMULATOR_PROFILE_ENV]: EMULATOR_PROFILE_NAME, ...overrides };
@@ -55,12 +55,24 @@ describe('bootstrap endpoint profile defaults', () => {
     // An EU-minted token is rejected by US hosts, so no credential-bearing host
     // may remain on the US profile.
     const us = resolvePostmanEndpointProfile('prod', 'us', {});
+    expect(eu.webBaseUrl).toBe('https://go.eu.postman.co');
+    expect(resolvePostmanEndpointProfile('beta', 'us', {}).webBaseUrl).toBe('https://go.postman-beta.co');
+    expect(resolveInputs({ INPUT_POSTMAN_REGION: 'eu' }).postmanWebBase).toBe('https://go.eu.postman.co');
+    expect(buildSpecVersionUrl('ws-1', 'spec-1', 'tag-1', 'v1.0.0')).toBe(
+      'https://go.postman.co/workspace/ws-1/specification/spec-1?tagId=tag-1&versionLabel=v1.0.0'
+    );
+    expect(
+      buildSpecVersionUrl('ws-1', 'spec-1', 'tag-1', 'v1.0.0', eu.webBaseUrl)
+    ).toBe(
+      'https://go.eu.postman.co/workspace/ws-1/specification/spec-1?tagId=tag-1&versionLabel=v1.0.0'
+    );
     for (const key of [
       'apiBaseUrl',
       'bifrostBaseUrl',
       'fallbackBaseUrl',
       'gatewayBaseUrl',
-      'iapubBaseUrl'
+      'iapubBaseUrl',
+      'webBaseUrl'
     ] as const) {
       expect(eu[key], key).not.toBe(us[key]);
     }

@@ -274468,6 +274468,13 @@ var POSTMAN_ENDPOINT_PROFILES = {
     iapubBaseUrl: "https://iapub.postman.co"
   }
 };
+var EU_PROD_ENDPOINTS = {
+  apiBaseUrl: "https://api.eu.postman.com",
+  bifrostBaseUrl: "https://bifrost-premium-https.gw.eu.postman.com",
+  fallbackBaseUrl: "https://go.eu.postman.co/_api",
+  gatewayBaseUrl: "https://gateway.eu.postman.com",
+  iapubBaseUrl: "https://iapub.eu.postman.co"
+};
 var EMULATOR_PROFILE_ENV = "POSTMAN_TEST_EMULATOR_PROFILE";
 var EMULATOR_PROFILE_NAME = "emulator";
 var ENDPOINT_OVERRIDE_ENV = {
@@ -274533,7 +274540,7 @@ function resolvePostmanEndpointProfile(stack, region = "us", env = process.env) 
   if (stack === "beta" && region !== "us") {
     throw new Error("postman-region=eu is only supported with postman-stack=prod");
   }
-  const profile = region === "eu" ? { ...POSTMAN_ENDPOINT_PROFILES[stack], apiBaseUrl: "https://api.eu.postman.com" } : POSTMAN_ENDPOINT_PROFILES[stack];
+  const profile = region === "eu" ? { ...POSTMAN_ENDPOINT_PROFILES[stack], ...EU_PROD_ENDPOINTS } : POSTMAN_ENDPOINT_PROFILES[stack];
   const profileName = readEndpointEnv(env, EMULATOR_PROFILE_ENV);
   if (!profileName) {
     assertNoUnarmedOverrides(env);
@@ -307261,7 +307268,7 @@ function parseAssetMarker(description) {
 var multifile_spec_sync_default = {
   schemaVersion: 1,
   testedAt: "2026-08-28T17:35:35.305Z",
-  bootstrapCommit: "464bb0009dd6128bbc5dba6a46344d04d85ca0e4",
+  bootstrapCommit: "cb92799b20a221d5ad21bd0c276f8cb505264ba0",
   legs: [
     {
       mode: "nonorg",

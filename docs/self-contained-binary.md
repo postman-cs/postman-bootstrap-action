@@ -94,15 +94,15 @@ Minting uses the PMAK only for this token exchange — it is **not** passed to t
 
 The binary bundles its runtime, but the bootstrap is an online operation. The agent needs outbound network access (direct or via an HTTP/HTTPS proxy) to Postman for the entire run — token minting is only the first call; every subsequent workspace, Spec Hub, collection, tagging, and linking mutation goes over the network too, and most of them hit the gateway/proxy hosts rather than the public API host.
 
-On agents that enforce an outbound allowlist, allow **all** of the following (prod defaults). The region only changes the API host; the gateway, Bifrost, and iapub hosts are the same for US and EU:
+On agents that enforce an outbound allowlist, allow **all** of the following for your region (prod defaults):
 
 | Host | Purpose |
 | --- | --- |
 | `api.getpostman.com` (US) / `api.eu.postman.com` (EU) | Public API — token minting, some asset calls |
-| `bifrost-premium-https-v4.gw.postman.com` | Bifrost proxy — governance, linking, system envs |
-| `gateway.postman.com` | Access-token asset gateway — spec/collection operations |
-| `iapub.postman.co` | Session identity / team scope (`/api/sessions/current`) |
-| `go.postman.co` | Cold serial fallback for the Bifrost proxy (`/_api`) |
+| `bifrost-premium-https-v4.gw.postman.com` (US) / `bifrost-premium-https.gw.eu.postman.com` (EU) | Bifrost proxy — governance, linking, system envs |
+| `gateway.postman.com` (US) / `gateway.eu.postman.com` (EU) | Access-token asset gateway — spec/collection operations |
+| `iapub.postman.co` (US) / `iapub.eu.postman.co` (EU) | Session identity / team scope (`/api/sessions/current`) |
+| `go.postman.co` (US) / `go.eu.postman.co` (EU) | Cold serial fallback for the Bifrost proxy (`/_api`) |
 
 Allowlisting only the API host is **not** enough: credential preflight and asset-gateway calls will fail even though minting succeeds. If you also enable the breaking-change check, add `github.com` and `objects.githubusercontent.com`.
 
